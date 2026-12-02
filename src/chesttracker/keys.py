@@ -90,9 +90,11 @@ class KeyObserver:
         self._on_release = on_release
         self._latch = PressLatch()
         self._listener = None
+        self._closed = False
         self.error: str | None = None
 
     def start(self) -> bool:
+        self._closed = False
         try:
             from pynput import keyboard
         except Exception as exc:
@@ -102,16 +104,16 @@ class KeyObserver:
 
         def handle_press(key: object) -> None:
             name = normalize_key(key)
-            if name is None or not self._latch.press(name):
+            if name is None or self._closed or not self._latch.press(name):
                 return
-            self._on_press(name, time.monotonic())
+            self._emit(self._on_press, name, time.monotonic())
 
         def handle_release(key: object) -> None:
             name = normalize_key(key)
-            if name is None:
+            if name is None or self._closed:
                 return
             self._latch.release(name)
-            self._on_release(name, time.monotonic())
+            self._emit(self._on_release, name, time.monotonic())
 
         try:
             listener = keyboard.Listener(on_press=handle_press, on_release=handle_release)
@@ -124,6 +126,7 @@ class KeyObserver:
         return True
 
     def stop(self) -> None:
+        self._closed = True
         listener = self._listener
         self._listener = None
         if listener is not None:
@@ -131,3 +134,13 @@ class KeyObserver:
                 listener.stop()
             except Exception:
                 _LOG.exception("keyboard listener stop failed")
+
+    def _emit(self, callback: Callable[[str, float], None], name: str, when: float) -> None:
+        if self._closed:
+            return
+        try:
+            callback(name, when)
+        except RuntimeError:
+            # The Qt signal owner was already destroyed (shutdown or exit).
+            self._closed = True
+            _LOG.debug("ignored key event after the signal source was deleted")

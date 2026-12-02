@@ -81,10 +81,11 @@ class ChestApp:
         self.overlay = Overlay()
         self.window = MainWindow(self.settings)
         self.countdown = CaptureCountdown()
-        self.bridge = KeyBridge()
+        self.bridge = KeyBridge(qt)
         self.keys = KeyObserver(self.bridge.pressed.emit, self.bridge.released.emit)
         self.tray: QSystemTrayIcon | None = None
         self.tray_match: QAction | None = None
+        self.top_timer: QTimer | None = None
         self._wire()
         self._load_template()
         self._load_ignore_template()
@@ -104,12 +105,12 @@ class ChestApp:
             )
             self.window.set_banner(self._keyboard_error)
             _LOG.error(self._keyboard_error)
-        self.timer = QTimer()
+        self.timer = QTimer(qt)
         self.timer.setInterval(100)
         self.timer.timeout.connect(self.refresh)
         self.timer.start()
         if sys.platform == "win32":
-            self.top_timer = QTimer()
+            self.top_timer = QTimer(qt)
             self.top_timer.setInterval(2000)
             self.top_timer.timeout.connect(self.overlay.bump)
             self.top_timer.start()
@@ -154,11 +155,17 @@ class ChestApp:
             return
         self._down = True
         _LOG.info("Chest Tracker stopping")
+        self.keys.stop()
         if hasattr(self, "timer"):
             self.timer.stop()
+        if self.top_timer is not None:
+            self.top_timer.stop()
         self.capture.stop()
         self.capture.wait(2000)
-        self.keys.stop()
+        try:
+            self.qt.aboutToQuit.disconnect(self.shutdown)
+        except (RuntimeError, TypeError):
+            pass
         try:
             self.settings.save(self.settings_file)
         except Exception:
@@ -661,5 +668,11 @@ def run_app() -> int:
     qt.setApplicationName("Chest Tracker")
     qt.setQuitOnLastWindowClosed(False)
     qt.setStyle("Fusion")
-    ChestApp(qt)
-    return int(qt.exec())
+    # This local must stay alive until exec() returns. Otherwise Python
+    # collects ChestApp immediately, deletes KeyBridge, and every hotkey
+    # and button slot dies while the windows are still on screen.
+    app = ChestApp(qt)
+    _LOG.info("event loop starting")
+    code = int(qt.exec())
+    del app
+    return code
