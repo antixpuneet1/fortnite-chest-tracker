@@ -55,6 +55,15 @@ def test_settings_roundtrip_and_clamps(tmp_path):
     assert clamped.match_threshold == pytest.approx(0.50)
 
 
+def test_overlay_starts_locked_and_windows_bom_settings_load(tmp_path):
+    assert Settings().overlay_locked is True
+    path = tmp_path / "settings.json"
+    path.write_bytes(b'\xef\xbb\xbf{"goal": 35, "overlay_locked": false}\n')
+    loaded = Settings.load(path)
+    assert loaded.goal == 35
+    assert loaded.overlay_locked is False
+
+
 def test_duplicate_keys_are_reported():
     settings = Settings()
     settings.hotkeys.plus = "e"

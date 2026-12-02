@@ -77,7 +77,7 @@ class Settings:
     overlay_opacity: float = 0.92
     overlay_x: int | None = None
     overlay_y: int | None = None
-    overlay_locked: bool = False
+    overlay_locked: bool = True
     region: Region | None = None
     seen_tray_tip: bool = False
     hotkeys: Hotkeys = field(default_factory=Hotkeys)
@@ -136,7 +136,7 @@ class Settings:
             settings.normalize()
             return settings
         try:
-            raw = json.loads(path.read_text(encoding="utf-8"))
+            raw = json.loads(path.read_text(encoding="utf-8-sig"))
         except json.JSONDecodeError:
             _LOG.warning("settings file was unreadable, using defaults")
             backup = path.with_suffix(".bad.json")
@@ -164,7 +164,7 @@ class Settings:
             overlay_opacity=_as_float(raw.get("overlay_opacity"), 0.92),
             overlay_x=_as_optional_int(raw.get("overlay_x")),
             overlay_y=_as_optional_int(raw.get("overlay_y")),
-            overlay_locked=bool(raw.get("overlay_locked", False)),
+            overlay_locked=bool(raw.get("overlay_locked", True)),
             region=Region.from_dict(raw.get("region")),
             seen_tray_tip=bool(raw.get("seen_tray_tip", False)),
             hotkeys=_hotkeys_from(raw.get("hotkeys")),
