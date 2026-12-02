@@ -614,7 +614,7 @@ class ChestApp:
             return
         area = screen.availableGeometry()
         self.overlay.adjustSize()
-        self.overlay.move(area.right() - self.overlay.width() - 28, area.top() + 28)
+        self.overlay.move(area.left() + 28, area.top() + 28)
 
     def _setup_tray(self) -> None:
         icon = make_icon()

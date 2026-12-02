@@ -795,6 +795,7 @@ class MainWindow(QMainWindow):
 
     def _refresh_key_labels(self) -> None:
         self.set_key_label("interact", self.settings.interact_key)
+        self.set_key_label("plus", self.settings.hotkeys.plus)
         for field, _label in _HOTKEY_FIELDS:
             self.set_key_label(field, getattr(self.settings.hotkeys, field))
 

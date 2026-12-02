@@ -79,6 +79,18 @@ def test_overlay_shows_the_live_match(qapp):
     assert overlay.progress.value() == 30
 
 
+def test_plus_key_capture_updates_the_button_label(qapp):
+    del qapp
+    settings = Settings()
+    window = MainWindow(settings)
+    window.arm_key_capture("plus")
+    assert window.key_buttons["plus"].text() == "Press a key…"
+    settings.hotkeys.plus = "f1"
+    window.disarm_key_capture()
+    assert settings.hotkeys.plus == "f1"
+    assert window.key_buttons["plus"].text() == "F1"
+
+
 def test_main_window_live_card_and_history(qapp):
     del qapp
     window = MainWindow(Settings())
