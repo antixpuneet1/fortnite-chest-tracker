@@ -1,7 +1,9 @@
-"""Combines the match clock with screen edges and interact-key holds.
+"""Combines the match clock with screen edges, interact-key holds, and chest audio.
 
 Screen and key signals share one cooldown, so the same chest is counted once.
-Manual +1 and -1 correct a miss without waiting for that cooldown.
+A chest sound shares a slightly longer window with those cues and with +1:
+if they all notice the same chest within a couple of seconds, it counts once.
+Manual +1 still ignores the screen/key cooldown.
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ from chesttracker.engine.debounce import Debouncer
 from chesttracker.engine.edge import RisingEdge
 from chesttracker.engine.holds import HoldTracker, classify_hold
 from chesttracker.engine.session import MatchSession
+from chesttracker.engine.sound import SOUND_DEDUPE_S
 from chesttracker.engine.vision import DEFAULT_IGNORE_MARGIN, classify_cue
 from chesttracker.settings import Settings
 from chesttracker.state import HoldEvent, SessionSnap
@@ -52,6 +55,9 @@ class Tracker:
         # the screen cue alone.
         self.screen_verification = False
         self.screen_cue = "none"
+        self.sound_dedupe_s = SOUND_DEDUPE_S
+        self.last_sound_at: float | None = None
+        self.last_nonsound_at: float | None = None
 
     def apply_settings(self, settings: Settings) -> None:
         self.mode = settings.mode if settings.mode in {"hybrid", "screen", "key"} else "hybrid"
@@ -65,9 +71,7 @@ class Tracker:
     def start(self, now: float, wall: datetime) -> bool:
         if not self.session.start(now, wall):
             return False
-        self.hold.cancel()
-        self.debouncer.reset()
-        self.edge.rearm()
+        self._arm_fresh()
         return True
 
     def end(self, now: float, wall_end: datetime) -> MatchRecord | None:
@@ -89,15 +93,11 @@ class Tracker:
             avg_seconds_per_chest=average,
             chest_timestamps=tuple(session.timestamps),
         )
-        self.hold.cancel()
-        self.debouncer.reset()
-        self.edge.rearm()
+        self._arm_fresh()
         return record
 
     def reset(self, now: float, wall: datetime) -> None:
-        self.hold.cancel()
-        self.debouncer.reset()
-        self.edge.rearm()
+        self._arm_fresh()
         self.session.reset_progress(now, wall)
 
     def pause(self, paused: bool) -> None:
@@ -157,6 +157,9 @@ class Tracker:
         if self.screen_verification and self.screen_cue != "chest":
             self.last_hold = HoldEvent(duration, False, "not a chest")
             return None
+        if self._recent(self.last_sound_at, now):
+            self.last_hold = HoldEvent(duration, False, "already counted")
+            return None
         result = self._count("key", now)
         if result is None:
             self.last_hold = HoldEvent(duration, False, "cooldown")
@@ -167,10 +170,17 @@ class Tracker:
     def manual_add(self, now: float) -> CountResult | None:
         if not self.session.active:
             return None
+        if self._recent(self.last_sound_at, now):
+            return CountResult(self.session.count, False, "deduped")
         just = self.session.add_chest(now)
         if just:
             self.celebration_id += 1
+        self.last_nonsound_at = now
         return CountResult(self.session.count, just, "manual")
+
+    def on_chest_sound(self, now: float) -> CountResult | None:
+        """Count a calibrated chest sound unless this chest was just counted."""
+        return self._count("sound", now)
 
     def add_one(self, now: float, wall: datetime) -> CountResult:
         """Add one chest immediately. Starts the match timer when it is idle.
@@ -205,12 +215,30 @@ class Tracker:
             last_hold=self.last_hold,
         )
 
+    def _arm_fresh(self) -> None:
+        self.hold.cancel()
+        self.debouncer.reset()
+        self.edge.rearm()
+        self.last_sound_at = None
+        self.last_nonsound_at = None
+
+    def _recent(self, stamp: float | None, now: float) -> bool:
+        return stamp is not None and (now - stamp) < self.sound_dedupe_s
+
     def _count(self, source: str, now: float) -> CountResult | None:
         if not self.session.active or self.session.detection_paused:
+            return None
+        if source == "sound" and self._recent(self.last_nonsound_at, now):
+            return None
+        if source != "sound" and self._recent(self.last_sound_at, now):
             return None
         if not self.debouncer.allow(now):
             return None
         just = self.session.add_chest(now)
         if just:
             self.celebration_id += 1
+        if source == "sound":
+            self.last_sound_at = now
+        else:
+            self.last_nonsound_at = now
         return CountResult(self.session.count, just, source)

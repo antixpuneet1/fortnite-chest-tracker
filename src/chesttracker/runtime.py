@@ -1,14 +1,16 @@
 """Desktop application wiring.
 
-Safety contract: screen crops come from the OS capture API, and keys are
-observed only. This process does not attach to Fortnite, read its memory,
-inject code, hook a graphics API, or send input.
+Safety contract: screen crops come from the OS capture API, keys are
+observed only, and optional chest audio is a WASAPI speaker loopback.
+This process does not attach to Fortnite, read its memory, inject code,
+hook a graphics API, or send input.
 """
 
 from __future__ import annotations
 
 import logging
 import sys
+import threading
 import time
 from datetime import datetime
 from pathlib import Path
@@ -26,15 +28,24 @@ from PySide6.QtWidgets import (
 )
 
 from chesttracker.audio import Chime
+from chesttracker.engine.sound import (
+    SAMPLE_RATE,
+    SoundDetector,
+    SoundTemplate,
+    detection_enabled,
+    extract_chest_template,
+)
 from chesttracker.engine.tracker import CountResult, Tracker, accepts_screen
 from chesttracker.engine.vision import classify_cue, decode_image, encode_png
 from chesttracker.geom import format_region
 from chesttracker.keys import KeyObserver, pretty_key
+from chesttracker.loopback import LoopbackListener
 from chesttracker.paths import (
     chime_path,
     database_path,
     ignore_template_path,
     settings_path,
+    sound_template_path,
     template_path,
 )
 from chesttracker.settings import Settings, key_conflicts
@@ -54,6 +65,15 @@ class KeyBridge(QObject):
     released = Signal(str, float)
 
 
+class SoundBridge(QObject):
+    detected = Signal(float)
+    recorded = Signal()
+    failed = Signal(str)
+
+
+_RECORD_SECONDS = 4.0
+
+
 class ChestApp:
     def __init__(self, qt: QApplication) -> None:
         self.qt = qt
@@ -67,6 +87,13 @@ class ChestApp:
         self._last_score: float | None = None
         self._capture_error = ""
         self._keyboard_error = ""
+        self._sound_error = ""
+        self._sound_template: SoundTemplate | None = None
+        self._recording = False
+        self._record_until = 0.0
+        self._record_chunks: list[np.ndarray] = []
+        self._recorded: np.ndarray | None = None
+        self._audio_lock = threading.Lock()
         self._template: np.ndarray | None = None
         self._ignore_template: np.ndarray | None = None
         self._window_was_visible = True
@@ -75,6 +102,7 @@ class ChestApp:
         self.settings = Settings.load(self.settings_file)
         self.history = HistoryStore(database_path())
         self.tracker = Tracker(self.settings)
+        self.detector = SoundDetector(sensitivity=self.settings.sound_sensitivity)
         self.chime = Chime(chime_path())
         self.vision = VisionConfig()
         self.capture = CaptureWorker(self.vision)
@@ -82,6 +110,8 @@ class ChestApp:
         self.window = MainWindow(self.settings)
         self.countdown = CaptureCountdown()
         self.bridge = KeyBridge(qt)
+        self.sound_bridge = SoundBridge(qt)
+        self.listener = LoopbackListener(self._on_loopback_audio, self.sound_bridge.failed.emit)
         self.keys = KeyObserver(self.bridge.pressed.emit, self.bridge.released.emit)
         self.tray: QSystemTrayIcon | None = None
         self.tray_match: QAction | None = None
@@ -89,6 +119,7 @@ class ChestApp:
         self._wire()
         self._load_template()
         self._load_ignore_template()
+        self._load_sound_template()
         self._setup_tray()
         self._push_vision()
         self.reload_history()
@@ -137,6 +168,7 @@ class ChestApp:
         window.lockRequested.connect(self.toggle_lock)
         window.overlayToggleRequested.connect(self.toggle_overlay)
         window.chimeRequested.connect(self.play_chime)
+        window.soundRecordRequested.connect(self.record_chest_sound)
         window.quitRequested.connect(self.quit)
         window.pageChanged.connect(self._on_page)
         window.hiddenToTray.connect(self._on_hidden_to_tray)
@@ -149,12 +181,17 @@ class ChestApp:
         self.capture.recovered.connect(self._on_capture_recovered)
         self.bridge.pressed.connect(self.on_key_press)
         self.bridge.released.connect(self.on_key_release)
+        self.sound_bridge.detected.connect(self._on_sound_detected)
+        self.sound_bridge.recorded.connect(self._on_sound_recorded)
+        self.sound_bridge.failed.connect(self._on_sound_failed)
 
     def shutdown(self) -> None:
         if self._down:
             return
         self._down = True
         _LOG.info("Chest Tracker stopping")
+        if hasattr(self, "listener"):
+            self.listener.stop()
         self.keys.stop()
         if hasattr(self, "timer"):
             self.timer.stop()
@@ -197,6 +234,11 @@ class ChestApp:
     def apply_settings(self) -> None:
         self.settings.normalize()
         self.tracker.apply_settings(self.settings)
+        self.detector.set_sensitivity(self.settings.sound_sensitivity)
+        if self.settings.sound_enabled and self._sound_template is None:
+            self.settings.sound_enabled = False
+        self._sync_listener()
+        self._refresh_sound_status()
         self._push_vision()
         self.settings.save(self.settings_file)
         self.window.set_conflicts(key_conflicts(self.settings))
@@ -237,6 +279,10 @@ class ChestApp:
 
     def plus(self) -> None:
         result = self.tracker.add_one(time.monotonic(), datetime.now().astimezone())
+        if result.source == "deduped":
+            self.toast("Already counted")
+            self.refresh()
+            return
         self.toast("+1 chest")
         self._after_count(result)
 
@@ -522,6 +568,131 @@ class ChestApp:
 
     def _load_ignore_template(self) -> None:
         self._ignore_template = self._read_picture(ignore_template_path())
+
+    def _load_sound_template(self) -> None:
+        self._sound_template = SoundTemplate.load(sound_template_path())
+        self.detector.set_template(self._sound_template)
+        if self.settings.sound_enabled and self._sound_template is None:
+            self.settings.sound_enabled = False
+        self._sync_listener()
+        self._refresh_sound_status()
+
+    def record_chest_sound(self) -> None:
+        if self._recording:
+            return
+        if sys.platform != "win32":
+            self._sound_error = (
+                "Sound detection listens to speaker output with WASAPI and only runs on Windows."
+            )
+            self._refresh_sound_status()
+            return
+        self._sound_error = ""
+        with self._audio_lock:
+            self._recording = True
+            self._record_chunks = []
+            self._record_until = time.monotonic() + _RECORD_SECONDS
+        self._refresh_sound_status()
+        self.listener.start()
+
+    def _sync_listener(self) -> None:
+        want = self._recording or detection_enabled(
+            enabled=self.settings.sound_enabled,
+            calibrated=self._sound_template is not None,
+        )
+        if want:
+            self.listener.start()
+        else:
+            self.listener.stop()
+
+    def _refresh_sound_status(self) -> None:
+        ready = self._sound_template is not None
+        if self._recording:
+            text = "Recording… open or break one chest now. You have about 4 seconds."
+            recording = True
+        elif self._sound_error:
+            text = self._sound_error
+            recording = False
+        elif not ready:
+            text = "Off until you record a chest sound."
+            recording = False
+        elif self.settings.sound_enabled:
+            text = "Listening to game audio."
+            recording = False
+        else:
+            text = "Chest sound saved. Turn on sound detection to use it."
+            recording = False
+        self.window.set_sound_state(
+            ready=ready,
+            enabled=self.settings.sound_enabled,
+            status=text,
+            recording=recording,
+        )
+
+    def _on_loopback_audio(self, chunk: np.ndarray) -> None:
+        samples = np.asarray(chunk, dtype=np.float32)
+        finished = False
+        with self._audio_lock:
+            if self._recording:
+                self._record_chunks.append(samples.copy())
+                if time.monotonic() >= self._record_until:
+                    self._recording = False
+                    parts = self._record_chunks
+                    self._record_chunks = []
+                    self._recorded = (
+                        np.concatenate(parts) if parts else np.zeros(0, dtype=np.float32)
+                    )
+                    finished = True
+                else:
+                    return
+        if finished:
+            self.sound_bridge.recorded.emit()
+            return
+        if not detection_enabled(
+            enabled=self.settings.sound_enabled,
+            calibrated=self._sound_template is not None,
+        ):
+            return
+        now = time.monotonic()
+        if self.detector.feed(samples, now):
+            self.sound_bridge.detected.emit(float(now))
+
+    def _on_sound_detected(self, now: float) -> None:
+        result = self.tracker.on_chest_sound(now)
+        if result is not None:
+            self._after_count(result)
+
+    def _on_sound_recorded(self) -> None:
+        with self._audio_lock:
+            audio = self._recorded
+            self._recorded = None
+        template = None if audio is None else extract_chest_template(audio, SAMPLE_RATE)
+        if template is None:
+            self._sound_error = (
+                "No chest sound in that take. Turn other audio down, stand close, "
+                "and record again while you open or break one chest."
+            )
+        else:
+            try:
+                template.save(sound_template_path())
+            except Exception:
+                _LOG.exception("could not save the chest sound")
+                self._sound_error = (
+                    "Couldn't save that chest sound. Check the data folder and try again."
+                )
+            else:
+                self._sound_template = template
+                self.detector.set_template(template)
+                self._sound_error = ""
+        self._sync_listener()
+        self._refresh_sound_status()
+
+    def _on_sound_failed(self, message: str) -> None:
+        with self._audio_lock:
+            self._recording = False
+            self._record_chunks = []
+        self._sound_error = message
+        _LOG.error(message)
+        self._refresh_sound_status()
 
     def _read_picture(self, path: Path) -> np.ndarray | None:
         if not path.exists():

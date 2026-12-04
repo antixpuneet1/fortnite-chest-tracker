@@ -20,6 +20,7 @@ _HOLD_HINTS = {
     "no match": "timing looks fine — start a match to count it",
     "ammo box": "ammo box — not counted",
     "not a chest": "screen did not see a chest — not counted",
+    "already counted": "already counted from the chest sound",
 }
 
 

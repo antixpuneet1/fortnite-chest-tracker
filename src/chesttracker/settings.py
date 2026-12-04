@@ -74,6 +74,8 @@ class Settings:
     match_threshold: float = 0.80
     capture_fps: int = 5
     chime_enabled: bool = True
+    sound_enabled: bool = False
+    sound_sensitivity: float = 0.50
     overlay_opacity: float = 0.92
     overlay_x: int | None = None
     overlay_y: int | None = None
@@ -96,6 +98,8 @@ class Settings:
         self.capture_fps = _clamp_int(self.capture_fps, 2, 12, 5)
         self.overlay_opacity = round(min(max(float(self.overlay_opacity), 0.60), 1.0), 2)
         self.chime_enabled = bool(self.chime_enabled)
+        self.sound_enabled = bool(self.sound_enabled)
+        self.sound_sensitivity = round(min(max(float(self.sound_sensitivity), 0.0), 1.0), 2)
         self.overlay_locked = bool(self.overlay_locked)
         self.seen_tray_tip = bool(self.seen_tray_tip)
         self.hotkeys = _clean_hotkeys(self.hotkeys)
@@ -113,6 +117,8 @@ class Settings:
             "match_threshold": self.match_threshold,
             "capture_fps": self.capture_fps,
             "chime_enabled": self.chime_enabled,
+            "sound_enabled": self.sound_enabled,
+            "sound_sensitivity": self.sound_sensitivity,
             "overlay_opacity": self.overlay_opacity,
             "overlay_x": self.overlay_x,
             "overlay_y": self.overlay_y,
@@ -161,6 +167,8 @@ class Settings:
             match_threshold=_as_float(raw.get("match_threshold"), 0.80),
             capture_fps=_as_int(raw.get("capture_fps"), 5),
             chime_enabled=bool(raw.get("chime_enabled", True)),
+            sound_enabled=bool(raw.get("sound_enabled", False)),
+            sound_sensitivity=_as_float(raw.get("sound_sensitivity"), 0.50),
             overlay_opacity=_as_float(raw.get("overlay_opacity"), 0.92),
             overlay_x=_as_optional_int(raw.get("overlay_x")),
             overlay_y=_as_optional_int(raw.get("overlay_y")),

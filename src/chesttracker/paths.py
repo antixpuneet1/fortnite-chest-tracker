@@ -48,3 +48,8 @@ def log_path(root: Path | None = None) -> Path:
 
 def chime_path(root: Path | None = None) -> Path:
     return data_dir(root) / "chime.wav"
+
+
+def sound_template_path(root: Path | None = None) -> Path:
+    """Calibrated chest-sound fingerprint, next to the other user settings."""
+    return data_dir(root) / "chest_sound.npz"
