@@ -26,6 +26,24 @@ The badge on the overlay should say **Screen + Key**. **WATCHING** means it is c
 
 Open one chest, then look at **Last hold** on the Detection page. If it says the hold was too long, click **Typical chest**. The fast window (0.45–0.65 seconds) is the default. Real chests are often a little slower.
 
+## Game audio
+
+Chest Tracker can also count a chest from the sound of opening or breaking it. It hears what the PC is already playing, through a Windows speaker loopback (WASAPI). It does not use the microphone, and it does not touch Fortnite. The screen popup and the +1 key keep working either way.
+
+Sound detection stays **off** until you calibrate it.
+
+1. Open the **Detection** page.
+2. Click **Record chest sound**.
+3. Within about 4 seconds, open or break one chest. Stand close, and keep music and voice chat quiet for that take.
+4. Turn on **Count chests from game audio**.
+5. If chests are missed, raise **Sensitivity**. If other sounds get counted, lower it.
+
+Click **Record chest sound** again any time to replace the fingerprint. It is saved as `data/chest_sound.npz`, in the same data folder as your settings and matches.
+
+The golden-chest hum you hear just from standing nearby is ignored. Ammo boxes are not counted. If the chest sound, the Chest XP popup, and the +1 key (F8 unless you changed it) all notice the same chest within about 2.5 seconds, it is counted once.
+
+Loud music, Discord, or other voice chat playing through the same speakers can cover the chest or cause an extra count. Turn that mix down, or turn sound detection off, if the count starts to drift.
+
 ## Overlay
 
 The live count keeps going for the whole match: 31, 32, 33, and onward. Until you hit the milestone it reads `18 / 30`. After that the big number is the real total, the bar stays full, and a **Goal met** mark appears. The timer is the match clock. Pace uses every chest, including the ones after 30. **Time to 30** locks on the 30th chest and does not move. The saved match keeps every chest and its timestamp.
@@ -60,6 +78,7 @@ After `run.bat` has succeeded once, double-click `build-exe.bat`. When it finish
 ## If a chest is missed or counted twice
 
 - Missed by the key: raise the longest hold, or choose **Typical chest**.
+- Missed by the sound: raise Sensitivity, or record the chest sound again with the room quieter. Loud music or Discord on the same output can hide the chest.
 - Missed by the screen: calibrate again on the current prompt. A Fortnite HUD change needs a new snapshot. **Key Backup** mode keeps counting from the interact key alone.
 - Counted twice: raise the cooldown a little, and draw the calibration box only around the prompt.
 - The screen preview says it cannot see the game: switch Fortnite to Borderless Windowed and calibrate again.

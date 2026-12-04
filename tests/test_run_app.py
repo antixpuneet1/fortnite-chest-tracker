@@ -31,6 +31,9 @@ def test_run_app_keeps_chest_app_alive_while_the_event_loop_runs(monkeypatch, tm
         "chesttracker.runtime.ignore_template_path", lambda: tmp_path / "ignore.png"
     )
     monkeypatch.setattr("chesttracker.runtime.chime_path", lambda: tmp_path / "chime.wav")
+    monkeypatch.setattr(
+        "chesttracker.runtime.sound_template_path", lambda: tmp_path / "chest_sound.npz"
+    )
     monkeypatch.setattr(KeyObserver, "start", lambda self: True)
 
     holder: dict[str, weakref.ReferenceType[ChestApp]] = {}

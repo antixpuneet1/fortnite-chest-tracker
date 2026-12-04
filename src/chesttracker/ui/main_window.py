@@ -103,6 +103,7 @@ class MainWindow(QMainWindow):
     lockRequested = Signal()
     overlayToggleRequested = Signal()
     chimeRequested = Signal()
+    soundRecordRequested = Signal()
     quitRequested = Signal()
     pageChanged = Signal(int)
     hiddenToTray = Signal()
@@ -460,7 +461,8 @@ class MainWindow(QMainWindow):
         layout.addWidget(setup)
 
         safety = QLabel(
-            "Chest Tracker reads a small piece of your screen and the timing of your interact key. "
+            "Chest Tracker reads a small piece of your screen, the timing of your interact key, "
+            "and, if you turn it on, the game audio already playing on this PC. "
             "It leaves Fortnite's process, memory, and controls alone."
         )
         safety.setObjectName("safety")
@@ -493,6 +495,51 @@ class MainWindow(QMainWindow):
             layout.addWidget(card)
             if mode == self.settings.mode:
                 radio.setChecked(True)
+
+        audio = QFrame()
+        audio.setObjectName("card")
+        audio_layout = QVBoxLayout(audio)
+        audio_layout.addWidget(self._heading("Game audio"))
+        self.sound_box = QCheckBox("Count chests from game audio")
+        self.sound_box.setChecked(self.settings.sound_enabled)
+        self.sound_box.toggled.connect(self._sound_toggled)
+        audio_layout.addWidget(self.sound_box)
+        audio_help = QLabel(
+            "Listens to what this PC is playing, not the microphone. "
+            "Record once while you open or break a chest. The hum you hear just "
+            "standing near a chest is ignored, and ammo boxes are not counted. "
+            "Loud music or Discord on the same output can miss a chest or add an extra one."
+        )
+        audio_help.setObjectName("muted")
+        audio_help.setWordWrap(True)
+        audio_layout.addWidget(audio_help)
+        sens_row = QHBoxLayout()
+        sens_row.addWidget(QLabel("Sensitivity"))
+        self.sound_sensitivity = QSlider(Qt.Orientation.Horizontal)
+        self.sound_sensitivity.setRange(0, 100)
+        self.sound_sensitivity.setValue(int(round(self.settings.sound_sensitivity * 100)))
+        self.sound_sensitivity_label = QLabel(f"{self.sound_sensitivity.value()}%")
+        self.sound_sensitivity.valueChanged.connect(self._sound_sensitivity_changed)
+        sens_row.addWidget(self.sound_sensitivity, 1)
+        sens_row.addWidget(self.sound_sensitivity_label)
+        audio_layout.addLayout(sens_row)
+        sens_hint = QLabel("Higher catches a quieter chest. Lower ignores more of the room.")
+        sens_hint.setObjectName("muted")
+        sens_hint.setWordWrap(True)
+        audio_layout.addWidget(sens_hint)
+        record_row = QHBoxLayout()
+        self.sound_record = QPushButton("Record chest sound")
+        self.sound_record.setObjectName("primary")
+        self.sound_record.clicked.connect(self.soundRecordRequested.emit)
+        record_row.addWidget(self.sound_record)
+        record_row.addStretch(1)
+        audio_layout.addLayout(record_row)
+        self.sound_status = QLabel("Off until you record a chest sound.")
+        self.sound_status.setObjectName("muted")
+        self.sound_status.setWordWrap(True)
+        audio_layout.addWidget(self.sound_status)
+        self._sound_ready = False
+        layout.addWidget(audio)
 
         key_card = QFrame()
         key_card.setObjectName("card")
@@ -656,7 +703,9 @@ class MainWindow(QMainWindow):
         plus_layout.addWidget(plus_title)
         plus_help = QLabel(
             "One tap adds a chest and starts the match timer if it is not running. "
-            "It is not blocked by the detection cooldown. Click the key, then press any key."
+            "It is not blocked by the screen or key cooldown. If the chest sound just "
+            "counted that same chest, the tap does not add another. "
+            "Click the key, then press any key."
         )
         plus_help.setObjectName("muted")
         plus_help.setWordWrap(True)
@@ -842,6 +891,42 @@ class MainWindow(QMainWindow):
     def _fps_changed(self, value: int) -> None:
         self.settings.capture_fps = int(value)
         self.fps_label.setText(str(value))
+        self.settingChanged.emit()
+
+    def set_sound_state(
+        self,
+        *,
+        ready: bool,
+        enabled: bool,
+        status: str,
+        recording: bool = False,
+    ) -> None:
+        self._sound_ready = ready
+        self.sound_box.blockSignals(True)
+        self.sound_box.setChecked(bool(enabled) and ready)
+        self.sound_box.blockSignals(False)
+        self.sound_record.setEnabled(not recording)
+        if recording:
+            self.sound_record.setText("Recording…")
+        elif ready:
+            self.sound_record.setText("Record again")
+        else:
+            self.sound_record.setText("Record chest sound")
+        self.sound_status.setText(status)
+
+    def _sound_toggled(self, checked: bool) -> None:
+        if checked and not self._sound_ready:
+            self.sound_box.blockSignals(True)
+            self.sound_box.setChecked(False)
+            self.sound_box.blockSignals(False)
+            self.set_status("Record a chest sound first.")
+            return
+        self.settings.sound_enabled = bool(checked)
+        self.settingChanged.emit()
+
+    def _sound_sensitivity_changed(self, value: int) -> None:
+        self.settings.sound_sensitivity = value / 100
+        self.sound_sensitivity_label.setText(f"{value}%")
         self.settingChanged.emit()
 
     def _confirm_clear_calibration(self) -> None:

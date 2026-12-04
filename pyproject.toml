@@ -1,6 +1,6 @@
 [project]
 name = "chesttracker"
-version = "1.0.0"
+version = "1.1.0"
 description = "Read-only Fortnite chest tracker for Borderless Windowed play"
 requires-python = ">=3.10"
 dependencies = [

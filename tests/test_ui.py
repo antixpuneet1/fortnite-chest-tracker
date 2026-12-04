@@ -1,4 +1,5 @@
 import numpy as np
+import pytest
 
 from chesttracker.geom import Region
 from chesttracker.settings import Settings
@@ -140,6 +141,25 @@ def test_main_window_live_card_and_history(qapp):
     window.set_history([], HistorySummary(0, None, None, 0), 30)
     assert not window.empty_history.isHidden()
     assert "No matches yet" in window.empty_history.text()
+
+
+def test_sound_detection_starts_off_until_a_chest_sound_is_saved(qapp):
+    del qapp
+    settings = Settings()
+    window = MainWindow(settings)
+    assert window.sound_box.isChecked() is False
+    assert window.sound_sensitivity.value() == 50
+    assert window.sound_record.text() == "Record chest sound"
+    window.sound_box.setChecked(True)
+    assert settings.sound_enabled is False
+    assert window.sound_box.isChecked() is False
+    window.sound_sensitivity.setValue(80)
+    assert settings.sound_sensitivity == pytest.approx(0.80)
+    window.set_sound_state(ready=True, enabled=False, status="Chest sound saved.")
+    assert window.sound_record.text() == "Record again"
+    window.sound_box.setChecked(True)
+    assert settings.sound_enabled is True
+    assert window.sound_box.isChecked() is True
 
 
 def test_crop_dialog_maps_a_selection_back_to_the_screen(qapp):

@@ -5,13 +5,17 @@ from PyInstaller.utils.hooks import collect_all
 
 pynput_datas, pynput_binaries, pynput_hidden = collect_all("pynput")
 mss_datas, mss_binaries, mss_hidden = collect_all("mss")
+try:
+    loop_datas, loop_binaries, loop_hidden = collect_all("pyaudiowpatch")
+except Exception:
+    loop_datas, loop_binaries, loop_hidden = [], [], []
 
 a = Analysis(
     ["src/chesttracker/__main__.py"],
     pathex=["src"],
-    binaries=pynput_binaries + mss_binaries,
-    datas=pynput_datas + mss_datas,
-    hiddenimports=pynput_hidden + mss_hidden + ["cv2", "numpy"],
+    binaries=pynput_binaries + mss_binaries + loop_binaries,
+    datas=pynput_datas + mss_datas + loop_datas,
+    hiddenimports=pynput_hidden + mss_hidden + loop_hidden + ["cv2", "numpy", "pyaudiowpatch"],
     hookspath=[],
     hooksconfig={},
     runtime_hooks=[],
